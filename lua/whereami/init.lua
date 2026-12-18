@@ -101,26 +101,37 @@ function M.deepestNode(pathArray, node)
   end
 end
 
-function M.jumptopath(path)
-  local ts_utils = require 'nvim-treesitter.ts_utils'
-  local node = ts_utils.get_node_at_cursor()
-  local parent = node
-  local lastParent = parent
-  while parent ~= nil and parent:type() ~= "document" do
-    local parentText = M.readtext(parent)
-    local type = parent:type()
-    if type == "block_mapping_pair" then
-      -- print(parentText)
+-- Find the YAML "document" node containing the cursor, falling back to the
+-- first document in the buffer (e.g. when the cursor is on a leading comment).
+local function get_document_node()
+  local parser = vim.treesitter.get_parser(0, nil, { error = false })
+  if not parser then
+    return nil
+  end
+  local root = parser:parse()[1]:root()
+
+  local node = vim.treesitter.get_node({ ignore_injections = true })
+  while node ~= nil and node:type() ~= "document" do
+    node = node:parent()
+  end
+  if node ~= nil then
+    return node
+  end
+
+  for child in root:iter_children() do
+    if child:type() == "document" then
+      return child
     end
-    lastParent = parent
-    parent = parent:parent()
   end
+  return nil
+end
 
-  if lastParent:parent() ~= nil then
-    lastParent = lastParent:parent()
+function M.jumptopath(path)
+  local document = get_document_node()
+  if document == nil then
+    vim.notify("whereami: no treesitter YAML document found in this buffer", vim.log.levels.WARN)
+    return
   end
-
-  M.readChildren(lastParent)
 
   local pathArray = {}
   local i = 0
@@ -128,8 +139,16 @@ function M.jumptopath(path)
     i = i + 1
     pathArray[i] = subpath
   end
-  deepest = M.deepestNode(pathArray, lastParent)
-  ts_utils.goto_node(deepest, false, false)
+
+  local deepest = M.deepestNode(pathArray, document)
+  if deepest == nil then
+    vim.notify("whereami: path not found: " .. path, vim.log.levels.WARN)
+    return
+  end
+
+  local row, col = deepest:start()
+  vim.cmd("normal! m'") -- add to jumplist so <C-o> returns
+  vim.api.nvim_win_set_cursor(0, { row + 1, col })
 end
 
 return M
